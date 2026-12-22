@@ -1,0 +1,20 @@
+# Storage servers whose "media" bucket holds the books and audio files.
+# One [section] per server. The keys are SD_MEDIA_* in that server's .env.
+[books1]
+type = s3
+provider = Other
+endpoint = https://s3-1.example.com
+region = us-east-1
+access_key_id = CHANGE_ME
+secret_access_key = CHANGE_ME
+force_path_style = true
+no_check_bucket = true
+
+# [audio1]
+# (same settings, for a second server)
+
+# Each "name=section:bucket" becomes the folder /media/storage/name in the two apps.
+# To add a server: add its section above, add it here, restart media-mount.
+[library]
+type = combine
+upstreams = books1=books1:media

@@ -1,0 +1,13 @@
+{
+  "recommendations": [
+    "dbaeumer.vscode-eslint",
+    "esbenp.prettier-vscode",
+    "runem.lit-plugin",
+    "bradlc.vscode-tailwindcss",
+    "redhat.vscode-yaml",
+    "streetsidesoftware.code-spell-checker",
+    "ms-python.pylint",
+    "unifiedjs.vscode-mdx",
+    "charliermarsh.ruff"
+  ]
+}

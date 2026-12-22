@@ -1,0 +1,332 @@
+# Docker removes old log lines by size only. On the main server,
+# scripts/archive-logs.sh copies them to daily files first.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  mongo:
+    image: ${SD_MONGO_IMAGE:-mongo:7.0}
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.5"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:?MONGO_INITDB_ROOT_USERNAME is required}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?MONGO_INITDB_ROOT_PASSWORD is required}
+    volumes:
+      - sd_mongo_data:/data/db
+    networks:
+      - sd-net
+    mem_limit: 1024m
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')", "--quiet"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+    logging: *logging
+
+  migrate:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    image: ${SD_BACKEND_IMAGE:-stardream-backend:latest}
+    command: ["python", "-m", "btrixcloud.main_migrations"]
+    env_file:
+      - .env
+    environment:
+      DEPLOY_MODE: docker
+      MONGO_HOST: mongo
+      PASSWORD_SECRET: ${PASSWORD_SECRET:-${JWT_SECRET:?JWT_SECRET is required}}
+      # Stored with the default organization, which this service creates
+      DEDUPE_FEATURE_ENABLED_DEFAULT: ${DEDUPE_FEATURE_ENABLED_DEFAULT:-true}
+    networks:
+      - sd-net
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: "no"
+    logging: *logging
+
+  backend:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    image: ${SD_BACKEND_IMAGE:-stardream-backend:latest}
+    command:
+      - uvicorn
+      - btrixcloud.main:app_root
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --proxy-headers
+      - --forwarded-allow-ips
+      - ${SD_FORWARDED_ALLOW_IPS:-*}
+    env_file:
+      - .env
+    environment:
+      DEPLOY_MODE: docker
+      MONGO_HOST: mongo
+      PASSWORD_SECRET: ${PASSWORD_SECRET:-${JWT_SECRET:?JWT_SECRET is required}}
+      DEDUPE_FEATURE_ENABLED_DEFAULT: ${DEDUPE_FEATURE_ENABLED_DEFAULT:-true}
+    networks:
+      - sd-net
+    mem_limit: 512m
+    depends_on:
+      mongo:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthzStartup', timeout=5)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    restart: unless-stopped
+    logging: *logging
+
+  worker:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    image: ${SD_BACKEND_IMAGE:-stardream-backend:latest}
+    command: ["python", "-m", "btrixcloud.main_worker"]
+    env_file:
+      - .env
+    environment:
+      DEPLOY_MODE: docker
+      MONGO_HOST: mongo
+      PASSWORD_SECRET: ${PASSWORD_SECRET:-${JWT_SECRET:?JWT_SECRET is required}}
+      DEDUPE_FEATURE_ENABLED_DEFAULT: ${DEDUPE_FEATURE_ENABLED_DEFAULT:-true}
+      SD_WORKER_HEARTBEAT: /tmp/sd-worker-heartbeat
+    networks:
+      - sd-net
+    mem_limit: 512m
+    depends_on:
+      mongo:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime(os.environ.get('SD_WORKER_HEARTBEAT', '/tmp/sd-worker-heartbeat')) < 180 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    logging: *logging
+
+  frontend:
+    build:
+      context: ../../frontend
+      dockerfile: Dockerfile
+    image: ${SD_FRONTEND_IMAGE:-stardream-frontend:latest}
+    environment:
+      BACKEND_HOST: backend
+      RWP_BASE_URL: ${RWP_BASE_URL:-https://cdn.jsdelivr.net/npm/replaywebpage/}
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-0}
+      BILLING_ENABLED: ${BILLING_ENABLED:-0}
+      DOCS_URL: ${DOCS_URL:-}
+      SIGN_UP_URL: ${SIGN_UP_URL:-}
+      ROBOTS_DISALLOW: ${ROBOTS_DISALLOW:-}
+      APP_ORIGIN: ${APP_ORIGIN:-}
+      # Proxies whose X-Forwarded-For is believed. Private ranges cover Caddy
+      # on sd-net and a reverse proxy on this host or LAN. The rest are
+      # Cloudflare's, from https://www.cloudflare.com/ips/ (2026-12-21).
+      SD_TRUSTED_PROXIES: ${SD_TRUSTED_PROXIES-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,2a06:98c0::/29,2c0f:f248::/32}
+      LOCAL_MINIO_HOST: ${LOCAL_MINIO_HOST:-}
+      LOCAL_BUCKET: ${LOCAL_BUCKET:-${MINIO_BUCKET:-btrix-data}}
+      LOCAL_ACCESS_PATH: ${LOCAL_ACCESS_PATH:-${MINIO_ACCESS_PATH:-/data/}}
+      NGINX_ENTRYPOINT_WORKER_PROCESSES_AUTOTUNE: "1"
+    volumes:
+      - ../../frontend/frontend.docker.conf.template:/etc/nginx/templates/frontend.conf.template:ro
+    ports:
+      - "${SD_HTTP_PORT:-23234}:80"
+    networks:
+      - sd-net
+    mem_limit: 64m
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8880 && printf \"GET /healthz HTTP/1.0\\r\\n\\r\\n\" >&3 && head -n1 <&3 | grep -q \" 200 \"'",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    logging: *logging
+
+  # Optional built-in object storage (enable with: --profile minio)
+  minio:
+    profiles: ["minio"]
+    image: ${MINIO_IMAGE:-docker.io/webrecorder/minio:RELEASE.2022-10-24T18-35-07Z}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p "/data/${MINIO_BUCKET:-btrix-data}" /data/.minio.sys
+        if [ ! -f /data/.minio.sys/format.json ]; then
+          echo '{"version":"1","format":"fs","id":"btrix-data-fs","fs":{"version":"2"}}' > /data/.minio.sys/format.json
+        fi
+        exec minio server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required when minio profile is enabled}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required when minio profile is enabled}
+    volumes:
+      - sd_minio_data:/data
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    networks:
+      - sd-net
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+    logging: *logging
+
+  # Optional automatic HTTPS reverse proxy (enable with: --profile caddy)
+  caddy:
+    profiles: ["caddy"]
+    image: ${SD_CADDY_IMAGE:-caddy:2-alpine}
+    command:
+      - caddy
+      - reverse-proxy
+      - --from
+      - ${SD_DOMAIN:?SD_DOMAIN is required when caddy profile is enabled}
+      - --to
+      - frontend:80
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - sd_caddy_data:/data
+      - sd_caddy_config:/config
+    networks:
+      - sd-net
+    mem_limit: 64m
+    depends_on:
+      frontend:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  # Optional single-host crawler node (enable with: --profile local-node)
+  sd-agent:
+    profiles: ["local-node"]
+    build:
+      context: ../../agent
+      dockerfile: Dockerfile
+    image: ${SD_AGENT_IMAGE:-stardream-agent:latest}
+    environment:
+      SD_MAIN_URL: ${SD_LOCAL_NODE_MAIN_URL:-http://backend:8000}
+      SD_REGISTRATION_CODE: ${SD_LOCAL_NODE_REGISTRATION_CODE:-}
+      SD_AGENT_ALLOW_INSECURE: ${SD_LOCAL_NODE_ALLOW_INSECURE:-1}
+      SD_IMAGE_ALLOWLIST: ${SD_LOCAL_NODE_IMAGE_ALLOWLIST:-docker.io/webrecorder/browsertrix-crawler:*}
+      SD_SLOTS: ${SD_LOCAL_NODE_SLOTS:-1}
+      SD_REGION: ${SD_LOCAL_NODE_REGION:-}
+      SD_DATA_DIR: /data
+      SD_SOCKET_PROXY_URL: http://docker-socket-proxy:2375
+      SD_REDIS_URL: redis://redis:6379
+      SD_GATEWAY_HOST: http://sd-agent:9000
+      SD_CRAWL_NETWORK: sd-crawl
+    volumes:
+      - sd_agent_data:/data
+    networks:
+      - sd-net
+      - sd-agent-control
+      - sd-crawl
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      docker-socket-proxy:
+        condition: service_started
+    restart: unless-stopped
+    logging: *logging
+
+  redis:
+    profiles: ["local-node"]
+    image: redis:8.6.1
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks:
+      - sd-agent-control
+      - sd-crawl
+    restart: unless-stopped
+    logging: *logging
+
+  docker-socket-proxy:
+    profiles: ["local-node"]
+    image: tecnativa/docker-socket-proxy:latest
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      NETWORKS: 1
+      VOLUMES: 1
+      INFO: 1
+      VERSION: 1
+      POST: 1
+      AUTH: 0
+      BUILD: 0
+      COMMIT: 0
+      CONFIGS: 0
+      DISTRIBUTION: 0
+      EVENTS: 0
+      EXEC: 0
+      NODES: 0
+      PLUGINS: 0
+      SECRETS: 0
+      SERVICES: 0
+      SESSION: 0
+      SWARM: 0
+      SYSTEM: 0
+      TASKS: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - sd-agent-control
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  sd-net:
+    driver: bridge
+  sd-agent-control:
+    driver: bridge
+  sd-crawl:
+    name: sd-crawl
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-sd-crawl
+
+volumes:
+  sd_mongo_data:
+  sd_minio_data:
+  sd_caddy_data:
+  sd_caddy_config:
+  sd_agent_data:

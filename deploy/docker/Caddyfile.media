@@ -1,0 +1,11 @@
+{$SD_DOMAIN} {
+	reverse_proxy frontend:80
+}
+
+{$SD_BOOKS_DOMAIN} {
+	reverse_proxy calibre-web:8083
+}
+
+{$SD_AUDIO_DOMAIN} {
+	reverse_proxy audiobookshelf:13378
+}

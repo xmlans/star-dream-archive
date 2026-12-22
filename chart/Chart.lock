@@ -1,0 +1,15 @@
+dependencies:
+- name: btrix-admin-logging
+  repository: file://./admin/logging
+  version: 0.1.0
+- name: btrix-crds
+  repository: file://./btrix-crds
+  version: 0.2.0
+- name: metacontroller-helm
+  repository: oci://ghcr.io/metacontroller
+  version: 4.16.5
+- name: btrix-proxies
+  repository: file://./proxies/
+  version: 0.2.1
+digest: sha256:c02205c86ca3b0a128bb421b2fa6c2687f691c133b52cad5284efe30b1b4b242
+generated: "2026-12-01T18:07:40.760643-08:00"

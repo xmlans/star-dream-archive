@@ -1,0 +1,80 @@
+# Local Config
+# ------------
+
+# This config is designed for local (non-hosted) use, with either Docker Desktop, minikube or local microk8s.
+# With this setup, the cluster should be accessed locally via 'localhost'
+
+# use custom port for local access, default is localhost:30870
+# uncomment and change below
+# local_service_port: 30870
+
+# Uncomment to set custom organization name
+# default_org: "My Local Organization"
+
+# Sensitive information in logs will be redacted unless btrix_env is set to "development".
+# When running without an email sender configured, invite tokens and password reset URLs will
+# only be available in logs, so without setting btrix_env to "development", these will be redacted.
+# btrix_env: "development"
+
+# log level for backend, operator, and background jobs (DEBUG, INFO, WARNING, ERROR) - default is DEBUG
+# log_level: "DEBUG"
+
+# log format: uses a human-readable text format by default, set to "json" to emit structured JSON instead
+# log_format: "json"
+
+# use version specified in values.yaml, uncomment to use :latest release instead
+# backend_image: docker.io/webrecorder/browsertrix-backend:latest
+# emails_image: docker.io/webrecorder/browsertrix-emails:latest
+# frontend_image: docker.io/webrecorder/browsertrix-frontend:latest
+
+# uncomment to enable custom crawler dropdown
+# Support for additional crawler release channels
+# If more than one channel provided, a dropdown will be shown to users
+# 'default' channel must always be included
+# crawler_channels:
+#   - id: default
+#     image: "docker.io/webrecorder/browsertrix-crawler:latest"
+#     imagePullPolicy: Always
+#
+#   # Add, remove, or edit additional crawler release channels for example:
+#   - id: custom_version
+#     image: "<DOCKER IMAGE>"
+#     imagePullPolicy: IfNotPresent  # optional
+
+# overrides to use existing images in local Docker, otherwise will pull from repository
+# backend_pull_policy: "Never"
+# emails_pull_policy: "Never"
+# frontend_pull_policy: "Never"
+# crawler_pull_policy: "Never"
+
+# microk8s: if developing locally, can override these to use images from local microk8s repository (on localhost:32000)
+# backend_image: "localhost:32000/webrecorder/browsertrix-backend:latest"
+# emails_image: "localhost:32000/webrecorder/browsertrix-emails:latest"
+# frontend_image: "localhost:32000/webrecorder/browsertrix-frontend:latest"
+
+# optionally, override default mongodb auth, used for all data storage:
+
+# mongo_auth:
+#   username: root
+#   password: PASSWORD!
+
+# optionally, set these to custom values
+
+# superuser:
+#   # set this to enable a superuser admim
+#   email: admin@example.com
+
+#   # optional: if not set, automatically generated
+#   # change or remove this
+#   password: PASSW0RD!
+
+# API ports for common local clusters: kind/k3s 6443, minikube 8443,
+# microk8s 16443, OrbStack 26443. If crawls do not start, add your cluster's
+# API endpoint port, or set namespace_network_policy_enabled: false.
+namespace_network_policy_enabled: true
+namespace_network_policy_api_ports: [443, 6443, 8443, 16443, 26443]
+
+# Required (Star Dream): key that encrypts the S3 keys stored in the database.
+# Generate one with: openssl rand -base64 32
+# Keep a copy outside the cluster: without it stored S3 keys cannot be read.
+sd_secrets_key: ""

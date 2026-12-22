@@ -1,0 +1,127 @@
+# Calibre-Web and Audiobookshelf on the main server, with their files on one or
+# more storage servers (deploy/storage-node). Linux hosts only: the shared mount
+# needs FUSE. Run scripts/media-setup.sh first, then:
+#   docker compose -f docker-compose.yml -f docker-compose.media.yml up -d
+#
+# Databases, settings and covers stay in local volumes. SQLite must not live on
+# object storage.
+# Docker removes old log lines by size only. On the main server,
+# scripts/archive-logs.sh copies them to daily files first.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  media-mount:
+    image: ${SD_RCLONE_IMAGE:-rclone/rclone:1.76.1}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        # Clear a mount left behind by a crash. Only a FUSE mount: anything else
+        # here is the folder shared with the apps.
+        while grep -q ' /mnt/media/storage fuse' /proc/mounts; do
+          umount -l /mnt/media/storage || exit 1
+        done
+        exec rclone mount library: /mnt/media/storage --allow-other \
+          --uid ${SD_MEDIA_UID:-1000} --gid ${SD_MEDIA_GID:-1000} --umask 022 \
+          --dir-cache-time 1m --vfs-cache-mode full \
+          --vfs-cache-max-size ${SD_MEDIA_CACHE_SIZE:-5G} --cache-dir /cache
+    cap_add: [SYS_ADMIN]
+    devices: [/dev/fuse]
+    security_opt: ["apparmor:unconfined"]
+    volumes:
+      - ./rclone.conf:/config/rclone/rclone.conf:ro
+      - sd_media_cache:/cache
+      - ${SD_MEDIA_MOUNT:-/srv/sd-media}:/mnt/media:rshared
+    networks: [sd-net]
+    mem_limit: 384m
+    healthcheck:
+      # listing the root alone would not contact the servers
+      test:
+        - CMD-SHELL
+        - grep -q ' /mnt/media/storage fuse' /proc/mounts && for d in /mnt/media/storage/*/; do ls "$$d" >/dev/null || exit 1; done
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    logging: *logging
+
+  calibre-web:
+    image: ${SD_CALIBRE_WEB_IMAGE:-linuxserver/calibre-web:0.6.28}
+    environment:
+      PUID: ${SD_MEDIA_UID:-1000}
+      PGID: ${SD_MEDIA_GID:-1000}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - sd_calibre_config:/config
+      - ${SD_CALIBRE_LIBRARY:-./calibre-library}:/library
+      - ${SD_MEDIA_MOUNT:-/srv/sd-media}:/media:rslave
+    ports:
+      - "127.0.0.1:${SD_BOOKS_PORT:-8083}:8083"
+    networks: [sd-net]
+    mem_limit: 384m
+    depends_on:
+      media-mount:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  audiobookshelf:
+    image: ${SD_AUDIOBOOKSHELF_IMAGE:-advplyr/audiobookshelf:2.39.0}
+    environment:
+      PORT: "13378"
+      TZ: ${TZ:-UTC}
+    volumes:
+      - sd_abs_config:/config
+      - sd_abs_metadata:/metadata
+      - ${SD_MEDIA_MOUNT:-/srv/sd-media}:/media:rslave
+    ports:
+      - "127.0.0.1:${SD_AUDIO_PORT:-13378}:13378"
+    networks: [sd-net]
+    mem_limit: 384m
+    depends_on:
+      media-mount:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  # Copies files from the two libraries into the public site, as private drafts:
+  #   docker compose -f docker-compose.yml -f docker-compose.media.yml run --rm media-import ...
+  media-import:
+    profiles: ["media-import"]
+    image: ${SD_BACKEND_IMAGE:-stardream-backend:latest}
+    entrypoint: ["python", "-m", "btrixcloud.sd.media_sync"]
+    env_file:
+      - .env
+    environment:
+      DEPLOY_MODE: docker
+      MONGO_HOST: mongo
+      PASSWORD_SECRET: ${PASSWORD_SECRET:-${JWT_SECRET:?JWT_SECRET is required}}
+    volumes:
+      - ${SD_CALIBRE_LIBRARY:-./calibre-library}:/library:ro
+      - ${SD_MEDIA_MOUNT:-/srv/sd-media}:/media:ro,rslave
+    networks: [sd-net]
+    mem_limit: 512m
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  # Only with --profile caddy: HTTPS for the two apps as well.
+  caddy:
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    environment:
+      SD_DOMAIN: ${SD_DOMAIN:-http://archive.localhost}
+      SD_BOOKS_DOMAIN: ${SD_BOOKS_DOMAIN:-http://books.localhost}
+      SD_AUDIO_DOMAIN: ${SD_AUDIO_DOMAIN:-http://audio.localhost}
+    volumes:
+      - ./Caddyfile.media:/etc/caddy/Caddyfile:ro
+
+volumes:
+  sd_media_cache:
+  sd_calibre_config:
+  sd_abs_config:
+  sd_abs_metadata:

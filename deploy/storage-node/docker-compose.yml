@@ -1,0 +1,53 @@
+# S3 storage for one server, reached by the main server over HTTPS.
+# Run scripts/setup.sh first: it writes .env, starts this file and makes the buckets.
+name: sd-storage
+
+services:
+  garage:
+    image: ${SD_GARAGE_IMAGE:-dxflrs/garage:v2.6.0}
+    command: ["/garage", "server", "--single-node", "--default-bucket"]
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?run scripts/setup.sh first}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:?run scripts/setup.sh first}
+      GARAGE_DEFAULT_BUCKET: archive
+      GARAGE_DEFAULT_ACCESS_KEY: ${SD_ARCHIVE_ACCESS_KEY:?run scripts/setup.sh first}
+      GARAGE_DEFAULT_SECRET_KEY: ${SD_ARCHIVE_SECRET_KEY:?run scripts/setup.sh first}
+      RUST_LOG: garage=warn
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - ${SD_STORAGE_DATA_DIR:-./data}:/var/lib/garage
+    networks: [storage]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 10s
+    restart: unless-stopped
+
+  caddy:
+    image: ${SD_CADDY_IMAGE:-caddy:2-alpine}
+    environment:
+      SD_STORAGE_SITE: ${SD_STORAGE_SITE:?run scripts/setup.sh first}
+      SD_MAIN_ORIGIN: ${SD_MAIN_ORIGIN:?run scripts/setup.sh first}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "${SD_STORAGE_HTTP_PORT:-80}:80"
+      - "${SD_STORAGE_HTTPS_PORT:-443}:443"
+    networks: [storage]
+    mem_limit: 128m
+    depends_on:
+      garage:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  storage:
+
+volumes:
+  caddy_data:
+  caddy_config:

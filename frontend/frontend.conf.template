@@ -1,0 +1,254 @@
+include ./resolvers/resolvers.conf;
+
+server {
+    listen 8880;
+
+    # health check for k8s
+    location /healthz {
+      return 200;
+    }
+}
+
+# if behind proxy passthrough X-Forwarded-Proto header
+map $http_x_forwarded_proto $ingress_proto {
+    ""       $scheme;
+    default  $http_x_forwarded_proto;
+}
+
+
+server {
+    listen 80 default_server;
+    server_name _;
+    proxy_buffering off;
+    proxy_buffers 16 64k;
+    proxy_buffer_size 64k;
+    root /usr/share/nginx/html;
+    index index.html index.htm;
+    absolute_redirect off;
+
+    error_page 500 501 502 503 504 /50x.html;
+
+    client_max_body_size 0;
+    proxy_request_buffering off;
+
+    # The app's scripts are several megabytes before compression.
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_min_length 1024;
+    gzip_types application/javascript text/javascript text/css image/svg+xml application/manifest+json;
+
+    merge_slashes off;
+    location = /50x.html {
+        root /usr/share/nginx/html;
+    }
+
+    # Keep the built HTML reachable without recursing through the API.
+    location = /_sd_raw_index.html {
+      alias /usr/share/nginx/html/index.html;
+      add_header Cache-Control "no-cache";
+      add_header Content-Security-Policy "frame-ancestors 'self'";
+    }
+
+    location = / {
+      rewrite ^ /index.html last;
+    }
+
+    location = /index.html {
+      gzip on;
+      proxy_pass http://${BACKEND_HOST}:8000/api/sd/index.html;
+      # The backend writes the title, description and status for this address.
+      proxy_set_header X-SD-Page $request_uri;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Forwarded-Proto $ingress_proto;
+      proxy_intercept_errors on;
+      proxy_connect_timeout 2s;
+      proxy_read_timeout 6s;
+      error_page 500 501 502 503 504 = /_sd_raw_index.html;
+      add_header Content-Security-Policy "frame-ancestors 'self'";
+    }
+
+    # These names contain a hash of the content, so they never change.
+    location ~ "^/(js/[^/]+[.])?[0-9a-f]{16}[.][a-z0-9]+$" {
+      root /usr/share/nginx/html;
+      gzip on;
+      add_header Cache-Control "public, max-age=31536000, immutable";
+      try_files $uri =404;
+    }
+
+    location = /sitemap.xml {
+      gzip on;
+      gzip_types application/xml;
+      proxy_pass http://${BACKEND_HOST}:8000/api/sd/sitemap.xml;
+      proxy_set_header Host $http_host;
+    }
+
+    location / {
+      root   /usr/share/nginx/html;
+      index  index.html index.htm;
+      gzip   on;
+      try_files $uri /index.html;
+
+      add_header Content-Security-Policy "frame-ancestors 'self'";
+    }
+
+    location = /robots.txt {
+      set $robots_disallow "${ROBOTS_DISALLOW}";
+
+      add_header Content-Type text/plain;
+
+      if ($robots_disallow != "") {
+        return 200 "User-agent: *\nDisallow: ${ROBOTS_DISALLOW}\n";
+      }
+
+      # Archive and media files can be many gigabytes. Pages that need a sign-in
+      # are open to crawlers, which must read them to see "noindex".
+      set $rules "User-agent: *\nDisallow: /api/public/orgs/*/download\nDisallow: /api/sd/public/media/*/content\n";
+      set $app_origin "${APP_ORIGIN}";
+      if ($app_origin != "") {
+        set $rules "${rules}\nSitemap: ${app_origin}/sitemap.xml\n";
+      }
+
+      return 200 $rules;
+    }
+
+    location ~* /docs/(.*)$ {
+      set $docs_url "${DOCS_URL}";
+
+      if ($docs_url != "") {
+        return 307 $docs_url$1$is_args$args;
+      }
+
+      root   /usr/share/nginx/html;
+      index  index.html index.htm;
+      gzip   on;
+      gzip_types application/javascript text/css image/svg+xml;
+
+      add_header X-Robots-Tag "none" always;
+    }
+
+    location ~* /docs-embed/(.*)$ {
+      root   /usr/share/nginx/html;
+      index  index.html index.htm;
+      gzip   on;
+      gzip_types application/javascript text/css image/svg+xml;
+
+      add_header X-Robots-Tag "none" always;
+    }
+
+    # serve replay service worker, RWP_BASE_URL set in Dockerfile
+    location /replay/sw.js {
+      add_header Content-Type application/javascript;
+      return 200 'importScripts("${RWP_BASE_URL}sw.js");';
+    }
+
+    location /replay/ui.js {
+      add_header Content-Type application/javascript;
+      return 307 ${RWP_BASE_URL}ui.js;
+    }
+
+    # serve a 404 page for /replay/ path, as that should be taken over by RWP
+    location /replay/ {
+      default_type application/json;
+      return 404 "{\"detail\":\"placeholder_for_replay\"}";
+    }
+
+    # used by docker only: k8s deployment handles /api directly via ingress
+    location /api/ {
+      proxy_pass http://${BACKEND_HOST}:8000;
+      proxy_set_header Host $http_host;
+      # Use the peer address, or a client address verified by ngx_http_realip.
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-Forwarded-Proto $ingress_proto;
+    }
+
+    # used by docker only: k8s deployment handles /api directly via ingress
+    location /api/orgs/import/json {
+      proxy_pass http://${BACKEND_HOST}:8000;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-Forwarded-Proto $ingress_proto;
+
+      proxy_http_version 1.1;
+
+      # for larger uploads to not timeout, effectively unlimited
+      proxy_send_timeout 10d;
+      proxy_read_timeout 10d;
+    }
+
+    location ~* /internal/ {
+      return 403 "{\"detail\":\"access_denied\"}";
+    }
+
+    location ~* /watch/([^/]+)/([^/]+)/([^/]+)/ws {
+      set $org $1;
+      set $crawl $2;
+      set $num $3;
+      set $auth_bearer $arg_auth_bearer;
+      set $svc_suffix ".crawler";
+      set $fqdn_suffix "${CRAWLER_FQDN_SUFFIX}";
+
+      auth_request  /access_check;
+
+      proxy_pass http://crawl-$crawl-$num$svc_suffix$fqdn_suffix:9037/ws;
+      proxy_set_header Host "localhost";
+
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $http_connection;
+    }
+
+    location = /access_check {
+      internal;
+      proxy_pass http://${BACKEND_HOST}:8000/api/orgs/$org/crawls/$crawl/access?auth_bearer=$auth_bearer;
+      proxy_pass_request_body off;
+      proxy_set_header Content-Length "";
+    }
+
+    # redirect to bundled build of novnc
+    location ~* ^/browser/([^/]+)/core/rfb.js$ {
+      absolute_redirect off;
+      return 308 /js/novnc.js;
+    }
+
+    location ~* ^/browser/([^/]+)/ws$ {
+      set $browserid $1;
+      set $auth_bearer $arg_auth_bearer;
+      set $org $arg_oid;
+      set $fqdn_suffix "${CRAWLER_FQDN_SUFFIX}";
+
+      auth_request  /access_check_profiles;
+
+      proxy_pass http://browser-$browserid.browser$fqdn_suffix:6080/websockify;
+      proxy_set_header Host "localhost";
+
+      proxy_send_timeout 10m;
+      proxy_read_timeout 10m;
+
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $http_connection;
+    }
+
+    location ~* ^/browser/([^/]+)/$ {
+      set $browserid $1;
+      set $auth_bearer $arg_auth_bearer;
+      set $org $arg_oid;
+      set $fqdn_suffix "${CRAWLER_FQDN_SUFFIX}";
+
+      auth_request  /access_check_profiles;
+
+      proxy_pass http://browser-$browserid.browser$fqdn_suffix:9223/vnc/;
+      proxy_set_header Host "localhost";
+
+      add_header Content-Security-Policy "frame-ancestors 'self' http://localhost:*";
+    }
+
+    location = /access_check_profiles {
+      internal;
+      proxy_pass http://${BACKEND_HOST}:8000/api/orgs/$org/profiles/browser/$browserid/access?auth_bearer=$auth_bearer;
+      proxy_pass_request_body off;
+      proxy_set_header Content-Length "";
+    }
+
+    include ./includes/*.conf;
+}

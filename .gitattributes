@@ -1,0 +1,14 @@
+# Star Dream: keep LF in the working tree on Windows too; Docker copies these
+# files (shell scripts, nginx configs) into Linux images.
+* text=auto eol=lf
+
+frontend/xliff/*.xlf linguist-generated
+frontend/src/__generated__/** linguist-generated
+frontend/yarn.lock linguist-generated
+
+# Left out of the published source (git archive): upstream's CI, which needs its
+# own secrets, internal work plans, and a symlink that Windows cannot unpack.
+.github export-ignore
+docs/superpowers/plans export-ignore
+docs/superpowers/upstream-test-baseline.md export-ignore
+frontend/.vscode export-ignore

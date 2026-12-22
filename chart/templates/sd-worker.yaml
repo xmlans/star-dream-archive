@@ -1,0 +1,146 @@
+{{- if .Values.sd_worker_enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.name }}-sd-worker
+  namespace: {{ .Release.Namespace }}
+
+spec:
+  selector:
+    matchLabels:
+      app: {{ .Values.name }}
+      role: sd-worker
+  replicas: {{ .Values.sd_worker_replicas }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.name }}
+        role: sd-worker
+
+      annotations:
+        # force helm to update the deployment each time
+        "helm.update": {{ randAlphaNum 5 | quote }}
+
+    spec:
+      # The worker doesn't need the auto-mounted, world-readable token
+      automountServiceAccountToken: false
+      {{- if .Values.main_node_type }}
+      nodeSelector:
+        nodeType: {{ .Values.main_node_type }}
+      {{- end }}
+
+      volumes:
+        - name: config-volume
+          configMap:
+            name: shared-job-config
+            items:
+              - key: config.yaml
+                path: config.yaml
+
+        - name: ops-configs
+          secret:
+            secretName: ops-configs
+            # contains storage access keys; readable by uid 0 only
+            defaultMode: 0400
+
+        - name: ops-proxy-configs
+          secret:
+            secretName: ops-proxy-configs
+            optional: true
+            # contains proxy credentials; readable by uid 0 only
+            defaultMode: 0400
+
+        - name: app-templates
+          configMap:
+            name: app-templates
+
+        # Replacement for the default service-account mount, with 0400 files
+        - name: kube-api-access
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3607
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        apiVersion: v1
+                        fieldPath: metadata.namespace
+
+        # readOnlyRootFilesystem leaves no writable /tmp
+        - name: tmp-worker
+          emptyDir: {}
+
+      containers:
+        - name: sd-worker
+          image: {{ .Values.backend_image }}
+          imagePullPolicy: {{ .Values.backend_pull_policy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          command: ["python3", "-m", "btrixcloud.main_worker"]
+
+          envFrom:
+            - configMapRef:
+                name: backend-env-config
+            - secretRef:
+                name: backend-auth
+            - secretRef:
+                name: mongo-auth
+            - secretRef:
+                name: sd-secrets
+
+          env:
+            - name: MOTOR_MAX_WORKERS
+              value: "{{ .Values.backend_mongodb_workers | default 1 }}"
+
+          volumeMounts:
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+
+            - name: tmp-worker
+              mountPath: /tmp
+
+            - name: config-volume
+              mountPath: /config
+
+            - name: ops-configs
+              mountPath: /ops-configs/
+
+            - name: ops-proxy-configs
+              mountPath: /ops-proxy-configs/
+
+            - name: app-templates
+              mountPath: /app/btrixcloud/templates/
+
+          livenessProbe:
+            exec:
+              command:
+                - python3
+                - -c
+                - "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime(os.environ.get('SD_WORKER_HEARTBEAT', '/tmp/sd-worker-heartbeat')) < 180 else 1)"
+            initialDelaySeconds: 60
+            periodSeconds: 60
+            failureThreshold: 3
+
+          resources:
+            limits:
+              memory: {{ .Values.sd_worker_memory }}
+
+            requests:
+              cpu: {{ .Values.sd_worker_cpu }}
+              memory: {{ .Values.sd_worker_memory }}
+{{- end }}

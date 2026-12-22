@@ -1,0 +1,88 @@
+<!doctype html>
+<html data-theme="light" class="snap-proximity">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>星梦档案馆</title>
+    <base href="/" />
+
+    <% if (environment === "development") { %>
+    <script
+      src="https://browser.sentry-cdn.com/5.5.0/bundle.min.js"
+      crossorigin="anonymous"
+    ></script>
+    <% } %>
+    <meta name="theme-color" content="#fff5f9" />
+    <link rel="icon" href="/favicon.ico?v=2" sizes="16x16 32x32 48x48" />
+    <link
+      rel="icon"
+      href="/favicon-96.png?v=2"
+      type="image/png"
+      sizes="96x96"
+    />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="description" content="Archive, Curate, and Share the Web." />
+    <!-- OpenGraph Tags -->
+    <meta property="og:title" content="星梦档案馆" />
+    <meta
+      property="og:description"
+      content="Archive, Curate, and Share the Web."
+    />
+    <meta property="og:site_name" content="星梦档案馆" />
+    <!-- Twitter Tags -->
+    <meta property="twitter:card" content="summary" />
+    <meta
+      property="twitter:description"
+      content="Archive, Curate, and Share the Web."
+    />
+    <meta property="twitter:title" content="星梦档案馆" />
+
+    <script src="/extra.js"></script>
+    <%if (environment==="development" ) { %>
+    <script defer src="/vendor/dll.lit.js"></script>
+    <% } %>
+  </head>
+
+  <body>
+    <!-- 
+      Attribute values are provided by Webpack dev server when running in local development or by the
+      nginx-init bash script during the Docker build.
+      Attribute names are lowercased in production builds but kept camel case in source for readability.
+    -->
+    <browsertrix-app
+      version="v<%= version %>-<%= commitHash %>"
+      registrationEnabled="<%= registrationEnabled %>"
+      billingEnabled="<%= billingEnabled %>"
+      docsUrl="<%= docsUrl %>"
+      signUpUrl="<%= signUpUrl %>"
+    ></browsertrix-app>
+
+    <script>
+      const isDev = "<%= environment %>" === "development";
+      const dsn = "<%= glitchtip_dsn %>";
+
+      if (isDev && dsn) {
+        Sentry.init({
+          dsn: dsn,
+          release: "<%= gitBranch %> (<%= commitHash %>) v<%= version %>",
+          environment: "<%= environment %>",
+          debug: isDev,
+          autoSessionTracking: false, // Turn off unsupported page/session tracking
+        });
+      }
+    </script>
+    <script>
+      customElements.whenDefined("browsertrix-app").then(() => {
+        // Load replay UI after browsertrix app is defined to prevent issues
+        // with re-defining shoelace components
+        const script = document.createElement("script");
+        script.src = "/replay/ui.js";
+        document.body.appendChild(script);
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,26 @@
+# The main site's pages read archives from here with signed links, so the
+# browser needs CORS headers. Requests without a valid signature stay refused.
+{$SD_STORAGE_SITE} {
+	header {
+		# Garage sends some of these too; browsers refuse duplicates
+		defer
+		Access-Control-Allow-Origin "{$SD_MAIN_ORIGIN}"
+		Access-Control-Expose-Headers "Accept-Ranges, Content-Length, Content-Range, ETag"
+		Vary Origin
+	}
+
+	@preflight {
+		method OPTIONS
+		header Access-Control-Request-Method *
+	}
+	handle @preflight {
+		header Access-Control-Allow-Methods "GET, HEAD"
+		header Access-Control-Allow-Headers "Range"
+		header Access-Control-Max-Age 86400
+		respond 204
+	}
+
+	handle {
+		reverse_proxy garage:3900
+	}
+}

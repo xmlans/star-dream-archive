@@ -1,0 +1,20 @@
+**/*.pyc
+**/node_modules/
+**/config.env
+**/config.yaml
+**/signing.yaml
+.DS_Store
+# digital ocean custom values
+private.yml
+# microk8s playbook hosts
+hosts
+chart/local.yaml
+
+**/.yarn/install-state.gz
+
+# Star Dream dev logs
+.sd-logs/
+
+# Install packages (scripts/sd-package.sh) and saved container logs
+/dist/
+/deploy/docker/logs/

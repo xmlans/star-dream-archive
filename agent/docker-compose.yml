@@ -1,0 +1,85 @@
+# Docker removes old log lines by size only. On the main server,
+# scripts/archive-logs.sh copies them to daily files first.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${SD_AGENT_IMAGE:-stardream-agent:latest}
+    env_file:
+      - .env
+    environment:
+      SD_DATA_DIR: /data
+      SD_SOCKET_PROXY_URL: http://socket-proxy:2375
+      SD_REDIS_URL: redis://redis:6379
+      SD_GATEWAY_HOST: http://agent:9000
+      SD_CRAWL_NETWORK: sd-crawl
+    volumes:
+      - agent_data:/data
+    networks:
+      - sd-control
+      - sd-crawl
+    depends_on:
+      - redis
+      - socket-proxy
+    restart: unless-stopped
+    logging: *logging
+
+  redis:
+    image: redis:8.6.1
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks:
+      - sd-control
+      - sd-crawl
+    restart: unless-stopped
+    logging: *logging
+
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      NETWORKS: 1
+      VOLUMES: 1
+      INFO: 1
+      VERSION: 1
+      POST: 1
+      AUTH: 0
+      BUILD: 0
+      COMMIT: 0
+      CONFIGS: 0
+      DISTRIBUTION: 0
+      EVENTS: 0
+      EXEC: 0
+      NODES: 0
+      PLUGINS: 0
+      SECRETS: 0
+      SERVICES: 0
+      SESSION: 0
+      SWARM: 0
+      SYSTEM: 0
+      TASKS: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - sd-control
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  sd-control:
+    driver: bridge
+  sd-crawl:
+    name: sd-crawl
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-sd-crawl
+
+volumes:
+  agent_data:

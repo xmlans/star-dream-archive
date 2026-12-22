@@ -1,0 +1,52 @@
+# Disposable second S3 endpoint for scripts/sd-dev/verify_storage_jobs.py.
+# Local k3d-btrix-1 only. Recreating the pod loses all data.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: default
+  name: sd-minio-b
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sd-minio-b
+  template:
+    metadata:
+      labels:
+        app: sd-minio-b
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: minio
+          image: docker.io/webrecorder/minio:RELEASE.2022-10-24T18-35-07Z
+          args: ["server", "/data"]
+          env:
+            - name: MINIO_ROOT_USER
+              value: ADMIN
+            - name: MINIO_ROOT_PASSWORD
+              value: PASSW0RD
+          resources:
+            limits:
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /minio/health/ready
+              port: 9000
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: default
+  name: sd-minio-b
+spec:
+  selector:
+    app: sd-minio-b
+  ports:
+    - port: 9000
+      targetPort: 9000

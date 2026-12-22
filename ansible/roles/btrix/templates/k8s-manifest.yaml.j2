@@ -1,0 +1,15 @@
+ingress_class: "nginx"
+
+mongo_auth:
+  username: root
+  password: example
+
+ingress:
+  host: "{{ domain }}"
+  cert_email: "{{ email }}"
+  scheme: "https"
+  tls: true
+
+# Star Dream: required, encrypts S3 keys stored in the database
+# (generate: openssl rand -base64 32)
+sd_secrets_key: "{{ sd_secrets_key }}"

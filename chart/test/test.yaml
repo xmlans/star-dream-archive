@@ -1,0 +1,89 @@
+# test overrides
+# --------------
+
+# use local images built to :latest tag
+backend_image: docker.io/webrecorder/browsertrix-backend:latest
+emails_image: docker.io/webrecorder/browsertrix-emails:latest
+frontend_image: docker.io/webrecorder/browsertrix-frontend:latest
+
+backend_pull_policy: "Never"
+emails_pull_policy: "Never"
+frontend_pull_policy: "Never"
+
+default_crawl_filename_template: "@ts-testing-@hostsuffix.wacz"
+
+operator_resync_seconds: 3
+
+qa_scale: 2
+
+backend_memory: "500Mi"
+
+# logging
+log_level: "DEBUG"
+
+# lower storage sizes
+redis_storage: "100Mi"
+profile_browser_workdir_size: "100Mi"
+crawler_storage: "500Mi"
+
+# dedupe
+dedupe:
+  default_enabled: false
+
+# for testing only
+crawler_extra_cpu_per_browser: 300m
+
+crawler_extra_memory_per_browser: 256Mi
+
+crawler_channels:
+  - id: default
+    image: "docker.io/webrecorder/browsertrix-crawler:edge"
+    imagePullPolicy: Always
+
+  - id: test
+    image: "docker.io/webrecorder/browsertrix-crawler:edge"
+    imagePullPolicy: Always
+
+mongo_image: "docker.io/library/mongo:8.0"
+
+mongo_auth:
+  # specify either username + password (for local mongo)
+  username: root
+  password: PASSWORD@
+
+superuser:
+  # set this to enable a superuser admin
+  email: admin@example.com
+
+  # optional: if not set, automatically generated
+  # change or remove this
+  password: PASSW0RD!
+
+# test max pages per crawl global limit
+max_pages_per_crawl: 4
+
+registration_enabled: "0"
+
+billing_enabled: true
+
+# log failed crawl pods to operator backend
+log_failed_crawl_lines: 200
+
+# disable for tests
+disk_utilization_threshold: 0
+
+redis_dedup_memory: "50Mi"
+
+redis_dedup_storage: "1Gi"
+
+available_plans: >
+  {"plans":[{"id":"starter","name":"Browsertrix Starter","org_quotas":{"storageQuota":100000000000,"maxExecMinutesPerMonth":180,"maxConcurrentCrawls":1,"maxPagesPerCrawl":2000},"testmode":false},{"id":"standard","name":"Browsertrix Standard","org_quotas":{"storageQuota":220000000000,"maxExecMinutesPerMonth":360,"maxConcurrentCrawls":2,"maxPagesPerCrawl":5000},"testmode":false},{"id":"plus","name":"Browsertrix Plus","org_quotas":{"storageQuota":500000000000,"maxExecMinutesPerMonth":720,"maxConcurrentCrawls":3,"maxPagesPerCrawl":10000},"testmode":false}]}
+
+# Star Dream: TEST-ONLY key for the local k3d cluster. Never use it elsewhere.
+sd_secrets_key: "c3RhcmRyZWFtLXRlc3Qta2V5LTAxMjM0NTY3ODlhYmM="
+
+# upstream webhook tests post to an echo server on the docker host
+sd_ssrf_allowlist: "host.k3d.internal"
+
+# k3d verification: replicate new files within a minute
+sd_replication_rescan_seconds: 30

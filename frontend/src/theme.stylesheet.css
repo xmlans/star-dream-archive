@@ -1,0 +1,729 @@
+/**
+ * Shoelace CSS theming variables and component overrides
+ * https://github.com/shoelace-style/shoelace/blob/next/src/themes/light.css
+ *
+ * To make new variables available to Tailwind, update
+ * `theme` in tailwind.config.js
+ */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Star Dream Archive */
+    --sd-page-bg: #fff5f9;
+    /* Visitor pages: pink on one side, blue on the other, lilac between */
+    --sd-band:
+      radial-gradient(
+        circle at 7% calc(100% + 34px),
+        #ffffff66 0 84px,
+        #fff0 85px
+      ),
+      radial-gradient(
+        circle at calc(7% + 110px) calc(100% + 38px),
+        #ffffff4d 0 64px,
+        #fff0 65px
+      ),
+      radial-gradient(circle at 95% -28px, #ffffff66 0 96px, #fff0 97px),
+      radial-gradient(
+        circle at calc(95% - 136px) -46px,
+        #ffffff4d 0 70px,
+        #fff0 71px
+      ),
+      radial-gradient(75% 130% at 4% 0, #ffc4db, #ffc4db00),
+      radial-gradient(75% 140% at 98% 100%, #b5d6ff, #b5d6ff00), #efe3fb;
+    --sd-card-line: #d9cde4;
+    --sd-card-line-strong: #7a6a94;
+    /* replaced by the uploaded display font in phase 5 */
+    --sd-font-display: var(--sl-font-sans);
+
+    /* Custom contextual variables */
+    --primary: theme(colors.primary.DEFAULT);
+    --success: var(--sl-color-success-600);
+    --warning: var(--sl-color-warning-600);
+    --danger: var(--sl-color-danger-600);
+
+    /* Custom font variables */
+    --font-monostyle-family: var(--sl-font-mono);
+    --font-monostyle-variation: "MONO" 0.51, "CASL" 0, "slnt" 0, "CRSV" 0;
+    --font-monospace-variation: "MONO" 1, "CASL" 0, "slnt" 0, "CRSV" 0;
+    --font-size-base: 1rem;
+
+    /* Offset toast notification stack */
+    --btrix-toast-stack-offset: 0;
+
+    /* Default border */
+    --btrix-border: 1px solid var(--sl-panel-border-color);
+
+    /* Replay */
+    --btrix-rwp-height: calc(100vh - 4rem);
+
+    /* Layout */
+    --btrix-page-width: 82.5rem; /* 14 4.5rem columns with 1.5rem gutter (1320px) */
+    --btrix-page-extra-width: 96.5rem; /* 14 5.5rem columns with 1.5rem gutter (1544px) */
+    --btrix-user-guide-width: 31rem;
+    --btrix-full-without-user-guide-width: calc(
+      100vw - var(--btrix-user-guide-width)
+    );
+    --btrix-3xl-with-user-guide-margin: calc(
+      calc(
+          var(--btrix-full-without-user-guide-width) - var(--btrix-page-width)
+        ) /
+        2
+    );
+    --btrix-name-max-width: 30ch;
+
+    /*
+     * Shoelace Theme Tokens
+     */ /* Primary */
+    --sl-color-primary-50: theme(colors.primary.50);
+    --sl-color-primary-100: theme(colors.primary.100);
+    --sl-color-primary-200: theme(colors.primary.200);
+    --sl-color-primary-300: theme(colors.primary.300);
+    --sl-color-primary-400: theme(colors.primary.400);
+    --sl-color-primary-500: theme(colors.primary.500);
+    --sl-color-primary-600: theme(colors.primary.600);
+    --sl-color-primary-700: theme(colors.primary.700);
+    --sl-color-primary-800: theme(colors.primary.800);
+    --sl-color-primary-900: theme(colors.primary.900);
+    --sl-color-primary-950: theme(colors.primary.900);
+
+    /*
+     * Web Awesome Theme Tokens
+     */
+    --wa-color-brand-05: var(--sl-color-primary-50);
+    --wa-color-brand-10: var(--sl-color-primary-100);
+    --wa-color-brand-20: var(--sl-color-primary-200);
+    --wa-color-brand-30: var(--sl-color-primary-300);
+    --wa-color-brand-40: var(--sl-color-primary-400);
+    --wa-color-brand-50: var(--sl-color-primary-500);
+    --wa-color-brand-60: var(--sl-color-primary-600);
+    --wa-color-brand-70: var(--sl-color-primary-700);
+    --wa-color-brand-80: var(--sl-color-primary-800);
+    --wa-color-brand-90: var(--sl-color-primary-900);
+    --wa-color-brand-95: var(--sl-color-primary-950);
+
+    --wa-color-neutral-10: var(--sl-color-neutral-950);
+    --wa-color-neutral-20: var(--sl-color-neutral-900);
+    --wa-color-neutral-30: var(--sl-color-neutral-800);
+    --wa-color-neutral-40: var(--sl-color-neutral-700);
+    --wa-color-neutral-50: var(--sl-color-neutral-600);
+    --wa-color-neutral-60: var(--sl-color-neutral-500);
+    --wa-color-neutral-70: var(--sl-color-neutral-400);
+    --wa-color-neutral-80: var(--sl-color-neutral-300);
+    --wa-color-neutral-90: var(--sl-color-neutral-200);
+    --wa-color-neutral-95: var(--sl-color-neutral-100);
+
+    /* Z-index */
+
+    /* Place above toast notifications */
+    --sl-z-index-dialog: 1000;
+
+    /*
+     * Typography
+     */
+
+    /* Fonts */
+    --sl-font-mono:
+      "Recursive var", SFMono-Regular, Consolas, "Liberation Mono", Menlo,
+      monospace;
+    --sl-font-sans:
+      "Inter var", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+      Helvetica, Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC",
+      "Noto Sans SC", sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
+      "Segoe UI Symbol";
+
+    /* Font sizes */
+    --sl-font-size-medium: 0.875rem; /* 14px */
+    --sl-font-size-2x-large: 2rem; /* 32px */
+
+    /* Font weights */
+    --sl-font-weight-medium: 500;
+    --sl-font-weight-semibold: 600;
+
+    /* Focus rings */
+    --sl-focus-ring-color: var(--sl-color-primary-200);
+    --sl-focus-ring-width: 2px;
+
+    /*
+     * Forms
+     */
+
+    /* Buttons */
+    --sl-button-font-size-small: var(--sl-font-size-small);
+    --sl-button-font-size-medium: var(--sl-font-size-small);
+    --sl-button-font-size-large: var(--sl-font-size-medium);
+
+    /* Inputs */
+    --sl-input-height-small: 2rem; /* 32px */
+
+    --sl-input-font-size-small: var(--sl-font-size-small);
+    --sl-input-font-size-medium: var(--sl-font-size-small);
+    --sl-input-font-size-large: var(--sl-font-size-medium);
+
+    --sl-input-placeholder-color: var(--sl-color-neutral-400);
+
+    /* From GitHub Primer https://github.com/primer/primitives/blob/8b767947e35a79db17b9d7970836f03c904c8afe/data/colors/vars/global_light.ts#L47 */
+    /* TODO replace hardcoded color */
+    --sl-input-required-content-color: #9a6700;
+
+    /* Labels */
+    --sl-input-label-font-size-small: var(--sl-font-size-x-small);
+    --sl-input-label-font-size-medium: var(--sl-font-size-small);
+    --sl-input-label-font-size-large: var(--sl-font-size-medium);
+    --sl-input-label-color: var(--sl-color-neutral-800);
+
+    /* Help text */
+    --sl-input-help-text-font-size-medium: var(--sl-font-size-x-small);
+
+    --sl-shadow-x-small: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+
+    /* Transition */
+    --sl-transition-x-fast: 100ms;
+
+    /*
+     *
+     * Browsertrix theme tokens
+     *
+     */
+    /* Overflow scrim */
+    --btrix-overflow-scroll-scrim-color: var(--sl-panel-background-color);
+    --btrix-overflow-scrim-width: 3rem;
+  }
+
+  body {
+    font-size: var(--sl-font-size-medium);
+    background-color: var(--sd-page-bg);
+  }
+
+  :focus-visible {
+    outline: var(--sl-focus-ring);
+    outline-offset: var(--sl-focus-ring-offset);
+  }
+}
+
+@layer components {
+  sl-tooltip {
+    --show-delay: 300;
+  }
+
+  sl-skeleton {
+    --border-radius: var(--sl-border-radius-small);
+    --color: var(--sl-color-neutral-50);
+    --sheen-color: var(--sl-color-neutral-100);
+  }
+
+  sl-avatar::part(base) {
+    transition: var(--sl-transition-x-fast) background-color;
+  }
+
+  sl-avatar:hover::part(base) {
+    background-color: var(--sl-color-primary-500);
+  }
+
+  sl-progress-bar {
+    --height: 0.5rem;
+    --track-color: var(--sl-color-neutral-100);
+    --indicator-color: var(--sl-color-primary-300);
+    --btrix-indicator-border-color: var(--sl-color-primary-500);
+  }
+
+  sl-progress-bar::part(base) {
+    box-shadow: inset 0 0 0 1px var(--sl-color-neutral-300);
+    @apply rounded-md;
+  }
+
+  sl-progress-bar::part(indicator) {
+    box-shadow: inset 0 0 0 1px var(--btrix-indicator-border-color);
+    @apply rounded-md;
+  }
+
+  /* Add more spacing between label, input and help text */
+  .form-label,
+  btrix-tag-input::part(form-control-label),
+  sl-input::part(form-control-label),
+  sl-textarea::part(form-control-label),
+  sl-select::part(form-control-label) {
+    --sl-spacing-3x-small: 0.375rem;
+    line-height: 1.4;
+  }
+  .form-label {
+    display: inline-block;
+    margin-bottom: var(--sl-spacing-3x-small);
+  }
+  .form-control-label--required::after {
+    content: var(--sl-input-required-content);
+    margin-inline-start: var(--sl-input-required-content-offset);
+    color: var(--sl-input-required-content-color);
+  }
+  .form-help-text,
+  btrix-tag-input::part(form-control-help-text),
+  sl-input::part(form-control-help-text),
+  sl-textarea::part(form-control-help-text),
+  sl-select::part(form-control-help-text) {
+    margin-top: var(--sl-spacing-2x-small);
+    font-weight: 400;
+    /* Enable controlling help text text alignment from parent */
+    text-align: var(--help-text-align, left);
+  }
+  .form-help-text {
+    color: var(--sl-input-help-text-color);
+    font-size: var(--sl-input-help-text-font-size-medium);
+  }
+
+  /* TODO Move to custom button */
+  sl-button[size="small"].micro::part(base) {
+    --sl-input-height-small: 1.5rem;
+    font-size: var(--sl-font-size-x-small);
+  }
+
+  /* Update button colors */
+  sl-button[variant="primary"]:not([outline])::part(base) {
+    background-color: theme(colors.primary.500);
+  }
+
+  sl-button[variant="primary"]:not([outline])::part(base):hover {
+    background-color: theme(colors.primary.700);
+  }
+
+  sl-button[variant="text"]::part(base) {
+    color: theme(colors.primary.500);
+    @apply transition-colors;
+  }
+
+  sl-button[variant="text"]::part(base):hover {
+    color: theme(colors.primary.600);
+  }
+
+  sl-radio-button[checked]::part(button) {
+    @apply border-primary-300 bg-primary-50 text-primary-600;
+  }
+
+  sl-radio-button:not([checked]):not(disabled)::part(button):not(:hover) {
+    @apply bg-white text-neutral-600;
+  }
+
+  sl-radio-button:not([checked]):not(disabled):hover::part(button) {
+    @apply bg-primary-400;
+  }
+
+  sl-radio-button::part(label) {
+    @apply font-medium;
+  }
+
+  /* Elevate select and buttons */
+  sl-select::part(combobox),
+  sl-button:not([variant="text"])::part(base) {
+    box-shadow: var(--sl-shadow-x-small);
+  }
+
+  /* Prevent horizontal scrollbar */
+  sl-select::part(menu) {
+    overflow-x: hidden;
+  }
+
+  /* Decrease control spacing on small select */
+  sl-select[size="small"]::part(control) {
+    --sl-input-spacing-small: var(--sl-spacing-x-small);
+    line-height: 1.5;
+  }
+
+  /* Align left edge with prefix icon */
+  sl-menu sl-menu-label::part(base) {
+    padding-left: 25px;
+  }
+
+  /* Align left edge with selected item */
+  sl-select sl-menu-label::part(base) {
+    padding-left: var(--sl-spacing-medium);
+  }
+
+  sl-menu-label::part(base) {
+    font-weight: var(--sl-font-weight-medium);
+  }
+
+  /* Add border to menu */
+  sl-menu {
+    border: var(--btrix-border);
+  }
+
+  /* Adjust menu item hover and focus styles */
+  sl-option:not([aria-selected="true"]):not(:disabled):not([tabindex="0"]),
+  sl-menu-item:not([disabled]),
+  btrix-menu-item-link {
+    @apply part-[base]:bg-white part-[base]:text-neutral-700 part-[base]:hover:bg-cyan-50/50 part-[base]:hover:text-cyan-700 part-[base]:focus:text-cyan-700 part-[base]:focus-visible:bg-cyan-50/50;
+  }
+
+  /* Current option styles */
+  sl-option[tabindex="0"] {
+    @apply part-[base]:bg-cyan-50/50 part-[base]:text-cyan-700;
+  }
+
+  sl-option[aria-selected="true"],
+  sl-menu-item[aria-selected="true"] {
+    @apply part-[base]:bg-cyan-50 part-[base]:text-cyan-600;
+  }
+
+  /* Add menu item variants */
+  sl-option.menu-item-success,
+  sl-menu-item.menu-item-success,
+  btrix-menu-item-link.menu-item-success {
+    @apply part-[base]:hover:bg-success-50 part-[base]:hover:text-success-700 part-[base]:focus-visible:bg-success-50 part-[base]:[&:not(:hover)]:text-success;
+  }
+
+  sl-option.menu-item-warning,
+  sl-menu-item.menu-item-warning,
+  btrix-menu-item-link.menu-item-warning {
+    @apply part-[base]:hover:bg-warning-50 part-[base]:hover:text-warning-700 part-[base]:focus-visible:bg-warning-50 part-[base]:[&:not(:hover)]:text-warning;
+  }
+
+  sl-option.menu-item-danger,
+  sl-menu-item.menu-item-danger,
+  btrix-menu-item-link.menu-item-danger {
+    @apply part-[base]:hover:bg-danger-50 part-[base]:hover:text-danger-700 part-[base]:focus-visible:bg-danger-50 part-[base]:[&:not(:hover)]:text-danger;
+  }
+
+  /* Validation styles */
+  /**
+   * FIXME Use [data-user-invalid] selector exclusion table is migrated
+   * https://github.com/webrecorder/browsertrix/issues/2542
+   */
+  .invalid[data-invalid]:not([disabled])::part(base),
+  btrix-url-input[data-user-invalid]:not([disabled])::part(base),
+  sl-input[data-user-invalid]:not([disabled])::part(base),
+  sl-textarea[data-user-invalid]:not([disabled])::part(base) {
+    border-color: var(--sl-color-danger-400);
+  }
+
+  .invalid[data-invalid]:focus-within::part(base),
+  btrix-url-input[data-user-invalid]:focus-within::part(base),
+  sl-input[data-user-invalid]:focus-within::part(base),
+  sl-textarea[data-user-invalid]:focus-within::part(base) {
+    box-shadow: 0 0 0 var(--sl-focus-ring-width) var(--sl-color-danger-100);
+  }
+
+  [data-user-invalid]:not([disabled])::part(form-control-label),
+  /* Required asterisk color */
+  [data-user-invalid]:not([disabled])::part(form-control-label)::after {
+    color: var(--sl-color-danger-700);
+  }
+
+  [data-user-invalid]:not([disabled])::part(form-control-help-text),
+  [data-user-invalid]:not([disabled]) .form-help-text {
+    color: var(--sl-color-danger-700);
+  }
+
+  /* TODO tailwind sets border-width: 0, see if this can be fixed in tw */
+  sl-divider:not([vertical]) {
+    border-top: solid var(--width) var(--color);
+  }
+
+  sl-divider[vertical] {
+    border-left: solid var(--width) var(--color);
+  }
+
+  /* Add more spacing between radio options */
+  sl-radio-group sl-radio:first-of-type {
+    margin-top: var(--sl-spacing-x-small);
+  }
+  sl-radio-group sl-radio:not(:first-of-type) {
+    margin-top: var(--sl-spacing-small);
+  }
+
+  /* Have button group take up whole width */
+  sl-radio-group:not([size="small"])::part(button-group),
+  sl-radio-group:not([size="small"]) sl-radio-button {
+    width: 100%;
+    min-width: min-content;
+  }
+
+  sl-tab-group {
+    --indicator-color: var(--sl-color-primary-500);
+  }
+
+  sl-tab::part(base) {
+    padding: var(--sl-spacing-small) var(--sl-spacing-medium);
+  }
+
+  sl-tab:not([active]):not(:hover)::part(base) {
+    color: var(--sl-color-neutral-500);
+  }
+
+  sl-tab:not([active]):hover::part(base) {
+    color: var(--sl-color-neutral-600);
+  }
+
+  sl-tab[active]::part(base) {
+    color: var(--sl-color-primary-500);
+  }
+
+  /* For single-input forms with submit button inline */
+  /* Requires form control and button to be direct children */
+  .inline-control-input,
+  .inline-control-input::part(form-control) {
+    display: contents;
+  }
+
+  .inline-control-form {
+    display: grid;
+    grid-template-areas:
+      "label ."
+      "input button"
+      "help-text .";
+    grid-template-columns: 1fr max-content;
+    column-gap: var(--sl-spacing-small);
+  }
+
+  .inline-control-input::part(form-control-label) {
+    grid-area: label;
+  }
+
+  .inline-control-input::part(form-control-input) {
+    grid-area: input;
+  }
+
+  .inline-control-input::part(form-control-help-text) {
+    grid-area: help-text;
+  }
+
+  .inline-control-button {
+    grid-area: button;
+  }
+
+  /* Inputs with "Max N characters" help text */
+  .with-max-help-text {
+    --help-text-align: right;
+  }
+
+  /* Wrap internal textarea input, e.g. for URL lists */
+  .textarea-wrap::part(textarea) {
+    white-space: pre;
+  }
+
+  /** Render label to the side of the input **/
+  .label-same-line::part(form-control) {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: var(--sl-spacing-x-small);
+    align-items: center;
+  }
+
+  .label-same-line::part(form-control-label) {
+    margin: 0;
+  }
+
+  .label-same-line::part(form-control-help-text) {
+    grid-column-start: 2;
+  }
+
+  /** Render help text to the side of the label **/
+  .help-text-same-line::part(form-control) {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-rows: auto auto;
+    align-items: enter;
+    gap: var(--sl-spacing-3x-small);
+  }
+
+  .help-text-same-line::part(form-control-label) {
+    grid-column: 1 / 2;
+    grid-row-start: 1;
+    margin: 0;
+  }
+
+  .help-text-same-line::part(form-control-input) {
+    grid-column: 1 / 3;
+    grid-row-start: 2;
+  }
+
+  .help-text-same-line::part(form-control-help-text) {
+    grid-column-start: 2;
+    grid-row-start: 1;
+    margin: 0;
+  }
+
+  /* Button group tweaks */
+  [data-sl-button-group__button--first][variant="primary"]:has(
+      + [data-sl-button-group__button][variant="default"]
+    ) {
+    /* Move primary button above secondary button in button group */
+    z-index: 1;
+  }
+  [data-sl-button-group__button--first][variant="primary"]
+    + [data-sl-button-group__button][variant="default"]:not(:hover)::part(
+      base
+    ) {
+    /* Ensure left border color matches primary button's right border color
+       so that no flash of default variant border color shows on hover */
+    border-left-color: var(--sl-color-primary-600);
+  }
+}
+
+@layer utilities {
+  /* Aesthetically closer to monospaced font: */
+  .font-monostyle {
+    @apply font-mono;
+    font-variation-settings: var(--font-monostyle-variation);
+  }
+
+  /* Actually monospaced font */
+  .font-monospace {
+    @apply font-mono;
+    font-variation-settings: var(--font-monospace-variation);
+  }
+
+  .truncate {
+    /* Fix tailwind clipping vertical */
+    overflow: clip visible;
+    /* Fix for if flex item: */
+    min-width: 0;
+  }
+
+  .offscreen {
+    position: absolute;
+    left: -100vw;
+    bottom: -100vh;
+    visibility: hidden;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+  }
+
+  .scrollbar-hidden {
+    scrollbar-width: none;
+  }
+
+  .scrollbar-hidden::-webkit-scrollbar {
+    display: none;
+  }
+
+  .fade-out-r {
+    mask-image: linear-gradient(
+      to right,
+      var(--sl-panel-background-color) calc(100% - 1rem),
+      transparent
+    );
+  }
+}
+
+@layer components {
+  /* Hide asterisk (`*`) required indicator */
+  sl-input.hide-required-content {
+    --sl-input-required-content-color: transparent;
+  }
+
+  sl-input.input-font-monostyle::part(input) {
+    @apply font-monostyle;
+  }
+
+  sl-input[filled]::part(form-control-input) {
+    --sl-input-filled-background-color: theme(colors.slate.50);
+    --sl-input-filled-background-color-hover: var(
+      --sl-input-filled-background-color
+    );
+  }
+
+  sl-input[filled]::part(base) {
+    border: 1px solid theme(colors.gray.200);
+    border-radius: var(--sl-input-border-radius-small);
+  }
+
+  sl-textarea::part(textarea)::placeholder,
+  sl-input::part(input)::placeholder {
+    font-weight: var(--sl-font-weight-light);
+  }
+
+  sl-drawer::part(header) {
+    --header-spacing: var(--sl-spacing-small);
+  }
+
+  sl-drawer::part(title) {
+    font-size: var(--font-size-base);
+    font-weight: var(--sl-font-weight-medium);
+    line-height: 1.5;
+  }
+
+  sl-drawer::part(footer) {
+    border-top: var(--btrix-border);
+  }
+
+  sl-button.button-card {
+    @apply w-full;
+  }
+
+  sl-button.button-card::part(base) {
+    @apply min-h-20 justify-between leading-none;
+  }
+
+  sl-button.button-card::part(label) {
+    @apply flex flex-1 flex-col justify-center gap-2 text-left;
+  }
+
+  .scrim:before {
+    @apply pointer-events-none absolute -z-10;
+  }
+
+  .scrim-to-b:before {
+    @apply w-full bg-gradient-to-b from-white;
+    height: var(--btrix-overflow-scrim-width);
+    --tw-gradient-from: var(--btrix-overflow-scroll-scrim-color, white);
+  }
+
+  .sl-scroll-lock.disable-scroll-lock body {
+    overflow: auto !important;
+  }
+
+  /* Replicate Shoelace toast stack styles to use in components */
+  .btrix-toast-stack {
+    position: fixed;
+    top: auto;
+    bottom: var(--btrix-toast-stack-offset, 0);
+    inset-inline-end: 0;
+    z-index: var(--sl-z-index-toast);
+    width: 28rem;
+    max-width: 100%;
+    max-height: 100%;
+    overflow: auto;
+    pointer-events: none;
+  }
+
+  .btrix-toast-stack sl-alert {
+    margin: var(--sl-spacing-medium);
+    pointer-events: auto;
+  }
+
+  .btrix-toast-stack sl-alert::part(base) {
+    box-shadow: var(--sl-shadow-large);
+  }
+
+  sl-alert::part(message) {
+    /* Decrease padding */
+    padding: var(--sl-spacing-medium);
+  }
+
+  sl-alert::part(icon) {
+    padding-inline-start: var(--sl-spacing-medium);
+  }
+
+  sl-alert::part(close-button) {
+    padding-inline-end: var(--sl-spacing-medium);
+  }
+}
+
+/* Following styles won't work with layers */
+
+html {
+  /* Fixes sl-input components resizing when sl-scroll-lock is removed */
+  scrollbar-gutter: stable;
+}
+
+/* Ensure buttons in shadow dom inherit hover color */
+[class^="hover\:text-"]::part(base):hover,
+[class*=" hover\:text-"]::part(base):hover {
+  color: inherit;
+}
+
+replay-web-page {
+  --rwp-replay-theme: light;
+}

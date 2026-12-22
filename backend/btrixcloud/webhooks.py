@@ -1,0 +1,752 @@
+"""Webhook management"""
+
+from typing import TYPE_CHECKING, cast
+from uuid import UUID, uuid4, uuid5
+
+import structlog
+import aiohttp
+import backoff
+from fastapi import APIRouter, Depends, HTTPException
+
+from .models import (
+    CollectionDeletedBody,
+    CollectionItemAddedBody,
+    CollectionItemRemovedBody,
+    CrawlDeletedBody,
+    CrawlFinishedBody,
+    CrawlReviewedBody,
+    CrawlStartedBody,
+    Organization,
+    PaginatedWebhookNotificationResponse,
+    QaAnalysisFinishedBody,
+    QaAnalysisStartedBody,
+    QARun,
+    UploadDeletedBody,
+    UploadFinishedBody,
+    WebhookEventType,
+    WebhookNotification,
+)
+from .pagination import DEFAULT_PAGE_SIZE, paginated_format
+from .sd.settings import SettingsStore
+from .sd.ssrf import EndpointPolicy, SafeResolver, UnsafeUrlError, check_url
+from .utils import dt_now, run_async_task
+
+logger: structlog.stdlib.BoundLogger = structlog.get_logger(__name__)
+
+if TYPE_CHECKING:
+    from .crawls import CrawlOps
+    from .orgs import OrgOps
+else:
+    OrgOps = CrawlOps = object
+
+
+# ============================================================================
+class EventWebhookOps:  # pylint: disable=too-many-instance-attributes
+    """Event webhook notification management"""
+
+    # pylint: disable=invalid-name, too-many-arguments, too-many-locals
+
+    org_ops: OrgOps
+    crawl_ops: CrawlOps
+
+    def __init__(self, mdb, org_ops):
+        self.webhooks = mdb["webhooks"]
+        self.colls = mdb["collections"]
+        self.crawls = mdb["crawls"]
+        self.sd_settings = SettingsStore(mdb)
+
+        self.org_ops = org_ops
+        self.crawl_ops = cast(CrawlOps, None)
+
+        self.origin = None
+
+        self.router = APIRouter(
+            prefix="/webhooks",
+            tags=["webhooks"],
+            responses={404: {"description": "Not found"}},
+        )
+
+    def set_crawl_ops(self, ops):
+        """set crawl ops"""
+        self.crawl_ops = ops
+
+    async def list_notifications(
+        self,
+        org: Organization,
+        page_size: int = DEFAULT_PAGE_SIZE,
+        page: int = 1,
+        success: bool | None = None,
+        event: str | None = None,
+        sort_by: str | None = None,
+        sort_direction: int | None = -1,
+    ):
+        """List all webhook notifications"""
+        # pylint: disable=duplicate-code
+        # Zero-index page for query
+        page = page - 1
+        skip = page_size * page
+
+        query: dict[str, object] = {"oid": org.id}
+
+        if success in (True, False):
+            query["success"] = success
+
+        if event:
+            query["event"] = event
+
+        aggregate = [{"$match": query}]
+
+        if sort_by:
+            SORT_FIELDS = ("success", "event", "attempts", "created", "lastAttempted")
+            if sort_by not in SORT_FIELDS:
+                raise HTTPException(status_code=400, detail="invalid_sort_by")
+            if sort_direction not in (1, -1):
+                raise HTTPException(status_code=400, detail="invalid_sort_direction")
+
+            aggregate.extend([{"$sort": {sort_by: sort_direction}}])
+
+        aggregate.extend(
+            [
+                {
+                    "$facet": {
+                        "items": [
+                            {"$skip": skip},
+                            {"$limit": page_size},
+                        ],
+                        "total": [{"$count": "count"}],
+                    }
+                },
+            ]
+        )
+
+        # Get total
+        cursor = self.webhooks.aggregate(aggregate)
+        results = await cursor.to_list(length=1)
+        result = results[0]
+        items = result["items"]
+
+        try:
+            total = int(result["total"][0]["count"])
+        except (IndexError, ValueError):
+            total = 0
+
+        notifications = [WebhookNotification.from_dict(res) for res in items]
+
+        return notifications, total
+
+    async def get_notification(self, org: Organization, notificationid: UUID):
+        """Get webhook notification by id and org"""
+        query = {"_id": notificationid, "oid": org.id}
+
+        res = await self.webhooks.find_one(query)
+        if not res:
+            raise HTTPException(status_code=404, detail="notification_not_found")
+
+        return WebhookNotification.from_dict(res)
+
+    @backoff.on_exception(
+        backoff.expo,
+        (aiohttp.ClientError, aiohttp.client_exceptions.ClientConnectorError),
+        max_tries=5,
+        max_time=60,
+    )
+    async def send_notification(
+        self, org: Organization, notification: WebhookNotification
+    ):
+        """Send notification"""
+        notify_logger = logger.bind(notification_id=notification.id, oid=org.id)
+
+        if not org.webhookUrls:
+            notify_logger.info(
+                "webhook_urls_not_configured",
+                unstructured_message="Webhook URLs not configured - skipping sending notification",
+            )
+            return
+
+        webhook_url = getattr(org.webhookUrls, notification.event)
+        if not webhook_url:
+            notify_logger.info(
+                "webhook_url_not_configured_for_event",
+                event_type=notification.event,
+                unstructured_message=(
+                    f"Webhook URL for event {notification.event} not configured, skipping"
+                ),
+            )
+            return
+
+        url = str(webhook_url)
+        policy = EndpointPolicy(await self.sd_settings.effective_allowlist())
+        try:
+            await check_url(url, policy)
+        except UnsafeUrlError as exc:
+            notify_logger.warning(
+                "webhook_url_blocked",
+                event_type=notification.event,
+                reason=exc.code,
+                unstructured_message=f"Webhook URL not allowed ({exc.code}), not sending",
+            )
+            await self.webhooks.find_one_and_update(
+                {"_id": notification.id},
+                {"$set": {"lastAttempted": dt_now()}, "$inc": {"attempts": 1}},
+            )
+            return
+
+        try:
+            connector = aiohttp.TCPConnector(resolver=SafeResolver(policy))
+            async with aiohttp.ClientSession(connector=connector) as session:
+                async with session.request(
+                    "POST",
+                    url,
+                    json=notification.body.dict(),
+                    raise_for_status=True,
+                    allow_redirects=False,
+                ) as resp:
+                    if resp.status >= 300:
+                        # redirects are not followed: the target could be internal
+                        raise ValueError(
+                            f"webhook_redirect_not_followed: {resp.status}"
+                        )
+                    await self.webhooks.find_one_and_update(
+                        {"_id": notification.id},
+                        {
+                            "$set": {
+                                "success": True,
+                                "lastAttempted": dt_now(),
+                            },
+                            "$inc": {"attempts": 1},
+                        },
+                    )
+
+        # pylint: disable=broad-exception-caught
+        except Exception:
+            notify_logger.exception(
+                "webhook_notification_failed",
+                event_type=notification.event,
+                unstructured_message="Webhook notification failed",
+            )
+            await self.webhooks.find_one_and_update(
+                {"_id": notification.id},
+                {
+                    "$set": {"lastAttempted": dt_now()},
+                    "$inc": {"attempts": 1},
+                },
+            )
+
+    async def _deliver_new_notification(
+        self, org: Organization, notification: WebhookNotification, *, recoverable: bool
+    ) -> None:
+        """Recover unsent records, leaving unknown HTTP outcomes for explicit retry."""
+        if not recoverable:
+            await self.webhooks.insert_one(notification.to_dict())
+        else:
+            # The completion ID is stable across recovery. Only a pending
+            # record with no delivery attempts may be sent automatically.
+            key = {"_id": notification.id, "oid": org.id, "event": notification.event}
+            await self.webhooks.update_one(
+                key,
+                {"$setOnInsert": {**notification.to_dict(), "sdPending": True}},
+                upsert=True,
+            )
+            claimed = await self.webhooks.update_one(
+                {
+                    **key,
+                    "sdPending": True,
+                    "attempts": {"$in": [None, 0]},
+                    "success": {"$ne": True},
+                },
+                {"$unset": {"sdPending": ""}},
+            )
+            if not claimed.matched_count:
+                return
+        await self.send_notification(org, notification)
+
+    async def _create_item_finished_notification(
+        self,
+        crawl_id: str,
+        org: Organization,
+        event: str,
+        body: CrawlFinishedBody | QaAnalysisFinishedBody | UploadFinishedBody,
+        completion_id: UUID | None = None,
+    ):
+        """Create webhook notification for finished crawl/upload."""
+        crawl = await self.crawl_ops.get_crawl_out(crawl_id, org)
+        if not crawl:
+            logger.warning(
+                "crawl_not_found_for_webhook",
+                crawl_id=crawl_id,
+                oid=org.id,
+                event_type=event,
+                body=body,
+                unstructured_message=f"Crawl {crawl_id} not found, skipping event webhook",
+            )
+            return
+
+        body.resources = crawl.resources or []
+
+        notification = WebhookNotification(
+            id=completion_id or uuid4(),
+            event=event,
+            oid=org.id,
+            body=body,
+            created=dt_now(),
+        )
+
+        await self._deliver_new_notification(
+            org, notification, recoverable=completion_id is not None
+        )
+
+        if crawl.collectionIds:
+            for coll_id in crawl.collectionIds:
+                extra = (
+                    {"notification_id": uuid5(completion_id, str(coll_id))}
+                    if completion_id
+                    else {}
+                )
+                await self.create_added_to_collection_notification(
+                    crawl_ids=[crawl_id], coll_id=coll_id, org=org, **extra
+                )
+
+    async def _create_deleted_notification(
+        self,
+        org: Organization,
+        event: str,
+        body: CrawlDeletedBody | UploadDeletedBody | CollectionDeletedBody,
+    ):
+        """Create webhook notification for deleted crawl/upload/collection."""
+        notification = WebhookNotification(
+            id=uuid4(),
+            event=event,
+            oid=org.id,
+            body=body,
+            created=dt_now(),
+        )
+
+        await self.webhooks.insert_one(notification.to_dict())
+
+        await self.send_notification(org, notification)
+
+    async def create_crawl_finished_notification(
+        self, crawl_id: str, oid: UUID, state: str, *, completion_id: UUID | None = None
+    ) -> None:
+        """Create webhook notification for finished crawl."""
+        org = await self.org_ops.get_org_by_id(oid)
+
+        if not org.webhookUrls or not org.webhookUrls.crawlFinished:
+            return
+
+        await self._create_item_finished_notification(
+            crawl_id,
+            org,
+            event=WebhookEventType.CRAWL_FINISHED,
+            completion_id=completion_id,
+            body=CrawlFinishedBody(
+                itemId=crawl_id,
+                orgId=str(org.id),
+                state=state,
+                resources=[],
+            ),
+        )
+
+    async def create_qa_analysis_finished_notification(
+        self, qa_run: QARun, oid: UUID, crawl_id: str
+    ) -> None:
+        """Create webhook notification for finished qa analysis run."""
+        org = await self.org_ops.get_org_by_id(oid)
+
+        if not org.webhookUrls or not org.webhookUrls.qaAnalysisFinished:
+            return
+
+        qa_resources = []
+
+        # Check both crawl.qa and crawl.qaFinished for files because we don't
+        # know for certain what state the crawl will be in at this point
+        try:
+            qa_resources = await self.crawl_ops.resolve_signed_urls(
+                qa_run.files, org, crawl_id
+            )
+
+        # pylint: disable=broad-exception-caught
+        except Exception:
+            logger.exception(
+                "qa_run_resources_error",
+                oid=oid,
+                qa_run_id=qa_run.id,
+                crawl_id=crawl_id,
+                unstructured_message="Error trying to get QA run resources",
+            )
+
+        notification = WebhookNotification(
+            id=uuid4(),
+            event=WebhookEventType.QA_ANALYSIS_FINISHED,
+            oid=oid,
+            body=QaAnalysisFinishedBody(
+                itemId=crawl_id,
+                qaRunId=qa_run.id,
+                orgId=str(org.id),
+                state=qa_run.state,
+                resources=qa_resources,
+            ),
+            created=dt_now(),
+        )
+
+        await self.webhooks.insert_one(notification.to_dict())
+
+        await self.send_notification(org, notification)
+
+    async def create_crawl_deleted_notification(
+        self, crawl_id: str, org: Organization
+    ) -> None:
+        """Create webhook notification for deleted crawl."""
+        if not org.webhookUrls or not org.webhookUrls.crawlDeleted:
+            return
+
+        await self._create_deleted_notification(
+            org,
+            event=WebhookEventType.CRAWL_DELETED,
+            body=CrawlDeletedBody(
+                itemId=crawl_id,
+                orgId=str(org.id),
+            ),
+        )
+
+    async def create_upload_finished_notification(
+        self, crawl_id: str, oid: UUID
+    ) -> None:
+        """Create webhook notification for finished upload."""
+        org = await self.org_ops.get_org_by_id(oid)
+
+        if not org.webhookUrls or not org.webhookUrls.uploadFinished:
+            return
+
+        await self._create_item_finished_notification(
+            crawl_id,
+            org,
+            event=WebhookEventType.UPLOAD_FINISHED,
+            body=UploadFinishedBody(
+                itemId=crawl_id, orgId=str(org.id), state="complete", resources=[]
+            ),
+        )
+
+    async def create_upload_deleted_notification(
+        self, crawl_id: str, org: Organization
+    ) -> None:
+        """Create webhook notification for deleted upload."""
+        if not org.webhookUrls or not org.webhookUrls.uploadDeleted:
+            return
+
+        await self._create_deleted_notification(
+            org,
+            event=WebhookEventType.UPLOAD_DELETED,
+            body=UploadDeletedBody(itemId=crawl_id, orgId=str(org.id)),
+        )
+
+    async def create_crawl_started_notification(
+        self, crawl_id: str, oid: UUID, scheduled: bool = False
+    ) -> None:
+        """Create webhook notification for started crawl."""
+        org = await self.org_ops.get_org_by_id(oid)
+
+        if not org.webhookUrls or not org.webhookUrls.crawlStarted:
+            return
+
+        # Check if already created this event
+        existing_notification = await self.webhooks.find_one(
+            {
+                "event": WebhookEventType.CRAWL_STARTED,
+                "body.itemId": crawl_id,
+            }
+        )
+        if existing_notification:
+            return
+
+        notification = WebhookNotification(
+            id=uuid4(),
+            event=WebhookEventType.CRAWL_STARTED,
+            oid=oid,
+            body=CrawlStartedBody(
+                itemId=crawl_id,
+                orgId=str(oid),
+                scheduled=scheduled,
+            ),
+            created=dt_now(),
+        )
+
+        await self.webhooks.insert_one(notification.to_dict())
+
+        await self.send_notification(org, notification)
+
+    async def create_qa_analysis_started_notification(
+        self, qa_run_id: str, oid: UUID, crawl_id: str
+    ) -> None:
+        """Create webhook notification for started qa analysis run."""
+        org = await self.org_ops.get_org_by_id(oid)
+
+        if not org.webhookUrls or not org.webhookUrls.qaAnalysisStarted:
+            return
+
+        # Check if already created this event
+        existing_notification = await self.webhooks.find_one(
+            {
+                "event": WebhookEventType.QA_ANALYSIS_STARTED,
+                "body.qaRunId": qa_run_id,
+            }
+        )
+        if existing_notification:
+            return
+
+        notification = WebhookNotification(
+            id=uuid4(),
+            event=WebhookEventType.QA_ANALYSIS_STARTED,
+            oid=oid,
+            body=QaAnalysisStartedBody(
+                itemId=crawl_id,
+                qaRunId=qa_run_id,
+                orgId=str(oid),
+            ),
+            created=dt_now(),
+        )
+
+        await self.webhooks.insert_one(notification.to_dict())
+
+        await self.send_notification(org, notification)
+
+    async def create_crawl_reviewed_notification(
+        self,
+        crawl_id: str,
+        oid: UUID,
+        review_status: int | None,
+        description: str | None,
+    ) -> None:
+        """Create webhook notification for crawl being reviewed in qa"""
+        org = await self.org_ops.get_org_by_id(oid)
+
+        if not org.webhookUrls or not org.webhookUrls.crawlReviewed:
+            return
+
+        review_status_labels = {
+            1: "Bad",
+            2: "Poor",
+            3: "Fair",
+            4: "Good",
+            5: "Excellent",
+        }
+
+        notification = WebhookNotification(
+            id=uuid4(),
+            event=WebhookEventType.CRAWL_REVIEWED,
+            oid=oid,
+            body=CrawlReviewedBody(
+                itemId=crawl_id,
+                orgId=str(oid),
+                reviewStatus=review_status,
+                reviewStatusLabel=(
+                    review_status_labels.get(review_status, "") if review_status else ""
+                ),
+                description=description,
+            ),
+            created=dt_now(),
+        )
+
+        await self.webhooks.insert_one(notification.to_dict())
+
+        await self.send_notification(org, notification)
+
+    async def _create_collection_items_modified_notification(
+        self,
+        coll_id: UUID,
+        org: Organization,
+        event: str,
+        body: CollectionItemAddedBody | CollectionItemRemovedBody,
+        notification_id: UUID | None = None,
+    ):
+        """Create webhook notification for item added/removed to collection."""
+        coll_download_url = f"/api/orgs/{org.id}/collections/{coll_id}/download"
+        if org.origin:
+            coll_download_url = (
+                f"{org.origin}/api/orgs/{org.id}/collections/{coll_id}/download"
+            )
+
+        body.downloadUrl = coll_download_url
+
+        notification = WebhookNotification(
+            id=notification_id or uuid4(),
+            event=event,
+            oid=org.id,
+            body=body,
+            created=dt_now(),
+        )
+
+        await self._deliver_new_notification(
+            org, notification, recoverable=notification_id is not None
+        )
+
+    async def create_added_to_collection_notification(
+        self,
+        crawl_ids: list[str],
+        coll_id: UUID,
+        org: Organization,
+        *,
+        notification_id: UUID | None = None,
+    ) -> None:
+        """Create webhook notification for item added to collection"""
+        if not org.webhookUrls or not org.webhookUrls.addedToCollection:
+            return
+
+        await self._create_collection_items_modified_notification(
+            coll_id,
+            org,
+            event=WebhookEventType.ADDED_TO_COLLECTION,
+            notification_id=notification_id,
+            body=CollectionItemAddedBody(
+                itemIds=crawl_ids,
+                downloadUrl="",
+                collectionId=str(coll_id),
+                orgId=str(org.id),
+            ),
+        )
+
+    async def create_removed_from_collection_notification(
+        self,
+        crawl_ids: list[str],
+        coll_id: UUID,
+        org: Organization,
+    ) -> None:
+        """Create webhook notification for item removed from collection"""
+        if not org.webhookUrls or not org.webhookUrls.removedFromCollection:
+            return
+
+        await self._create_collection_items_modified_notification(
+            coll_id,
+            org,
+            event=WebhookEventType.REMOVED_FROM_COLLECTION,
+            body=CollectionItemRemovedBody(
+                itemIds=crawl_ids,
+                downloadUrl="",
+                collectionId=str(coll_id),
+                orgId=str(org.id),
+            ),
+        )
+
+    async def create_collection_deleted_notification(
+        self,
+        coll_id: UUID,
+        org: Organization,
+    ) -> None:
+        """Create webhook notification for item removed from collection"""
+        if not org.webhookUrls or not org.webhookUrls.collectionDeleted:
+            return
+
+        await self._create_deleted_notification(
+            org,
+            event=WebhookEventType.REMOVED_FROM_COLLECTION,
+            body=CollectionDeletedBody(
+                collectionId=str(coll_id),
+                orgId=str(org.id),
+            ),
+        )
+
+
+# pylint: disable=too-many-arguments, too-many-locals, invalid-name, fixme
+def init_event_webhooks_api(mdb, org_ops, app):
+    """init event webhooks system"""
+    # pylint: disable=invalid-name
+
+    ops = EventWebhookOps(mdb, org_ops)
+
+    router = ops.router
+
+    org_owner_dep = org_ops.org_owner_dep
+
+    @router.get("", response_model=PaginatedWebhookNotificationResponse)
+    async def list_notifications(
+        org: Organization = Depends(org_owner_dep),
+        pageSize: int = DEFAULT_PAGE_SIZE,
+        page: int = 1,
+        success: bool | None = None,
+        event: str | None = None,
+        sortBy: str | None = None,
+        sortDirection: int | None = -1,
+    ):
+        notifications, total = await ops.list_notifications(
+            org,
+            page_size=pageSize,
+            page=page,
+            success=success,
+            event=event,
+            sort_by=sortBy,
+            sort_direction=sortDirection,
+        )
+        return paginated_format(notifications, total, page, pageSize)
+
+    @router.get("/{notificationid}", response_model=WebhookNotification)
+    async def get_notification(
+        notificationid: UUID,
+        org: Organization = Depends(org_owner_dep),
+    ):
+        return await ops.get_notification(org, notificationid)
+
+    @router.post("/{notificationid}/retry")
+    async def retry_notification(
+        notificationid: UUID,
+        org: Organization = Depends(org_owner_dep),
+    ):
+        notification = await ops.get_notification(org, notificationid)
+        run_async_task(ops.send_notification(org, notification))
+        return {"success": True}
+
+    init_openapi_webhooks(app)
+
+    org_ops.router.include_router(router)
+
+    return ops
+
+
+def init_openapi_webhooks(app):
+    """add webhooks declarations for openapi"""
+
+    # pylint: disable=unused-argument
+    @app.webhooks.post(WebhookEventType.CRAWL_STARTED)
+    def crawl_started(body: CrawlStartedBody):
+        """Sent when a crawl is started"""
+
+    @app.webhooks.post(WebhookEventType.CRAWL_FINISHED)
+    def crawl_finished(body: CrawlFinishedBody):
+        """Sent when a crawl has finished"""
+
+    @app.webhooks.post(WebhookEventType.CRAWL_DELETED)
+    def crawl_deleted(body: CrawlDeletedBody):
+        """Sent when a crawl is deleted"""
+
+    @app.webhooks.post(WebhookEventType.QA_ANALYSIS_STARTED)
+    def qa_analysis_started(body: QaAnalysisStartedBody):
+        """Sent when a qa analysis run is started"""
+
+    @app.webhooks.post(WebhookEventType.QA_ANALYSIS_FINISHED)
+    def qa_analysis_finished(body: QaAnalysisFinishedBody):
+        """Sent when a qa analysis run has finished"""
+
+    @app.webhooks.post(WebhookEventType.CRAWL_REVIEWED)
+    def crawl_reviewed(body: CrawlReviewedBody):
+        """Sent when a crawl has been reviewed in qa"""
+
+    @app.webhooks.post(WebhookEventType.UPLOAD_FINISHED)
+    def upload_finished(body: UploadFinishedBody):
+        """Sent when an upload has finished"""
+
+    @app.webhooks.post(WebhookEventType.UPLOAD_DELETED)
+    def upload_deleted(body: UploadDeletedBody):
+        """Sent when an upload is deleted"""
+
+    @app.webhooks.post(WebhookEventType.ADDED_TO_COLLECTION)
+    def added_to_collection(body: CollectionItemAddedBody):
+        """Sent when an archived item (crawl or upload)
+        is added to a collection"""
+
+    @app.webhooks.post(WebhookEventType.REMOVED_FROM_COLLECTION)
+    def remove_from_collection(body: CollectionItemRemovedBody):
+        """Sent when an archived item (crawl or upload)
+        is removed from a collection"""
+
+    @app.webhooks.post(WebhookEventType.COLLECTION_DELETED)
+    def collection_deleted(body: CollectionDeletedBody):
+        """Sent when a collection is deleted"""
